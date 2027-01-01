@@ -1,13 +1,20 @@
 package com.liquidos
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import android.webkit.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,17 +62,15 @@ class MainActivity : Activity() {
 
     private fun js(code: String) = web.evaluateJavascript(code, null)
     override fun onResume() { super.onResume(); web.onResume(); js("window.refresh && refresh()") }
-    // Stop the page using the processor while another app is open
     override fun onPause() { web.onPause(); super.onPause() }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); js("window.go && go()") }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); js("go('home')") }
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { js("window.go && go()") }
+    override fun onBackPressed() { js("go('home')") }
 
-    // Each icon is drawn once and then kept in memory
+    // App icon as PNG, filling the whole square so the page can round it like an iPhone icon
     private val icons = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     private fun icon(pkg: String) = ByteArrayInputStream(icons.getOrPut(pkg) { draw(pkg) })
 
-    // App icon as PNG. Uneven icons stay on a transparent background, with no white box.
     private fun draw(pkg: String): ByteArray {
         val d = packageManager.getApplicationIcon(pkg)
         val bmp = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
@@ -79,6 +84,9 @@ class MainActivity : Activity() {
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
     }
+
+    private val audio get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var torch = false
 
     private fun launcherIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     private fun open(i: Intent) { runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -100,9 +108,51 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun launch(pkg: String) { packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } }
 
-        // Opens the screen where you choose your home app
+        @JavascriptInterface fun battery(): Int =
+            (getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+        @JavascriptInterface fun getVolume(): Int =
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+
+        @JavascriptInterface fun volume(percent: Int) {
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, percent * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 100, 0) }
+        }
+
+        @JavascriptInterface fun playing(): Boolean = audio.isMusicActive
+
+        @JavascriptInterface fun media(what: String) {
+            val key = when (what) { "next" -> KeyEvent.KEYCODE_MEDIA_NEXT; "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE }
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+
         @JavascriptInterface fun act(what: String) {
-            if (what == "home") open(Intent(Settings.ACTION_HOME_SETTINGS))
+            if (what == "torch") {
+                runCatching {
+                    val cameras = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                    val id = cameras.cameraIdList.first { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                    torch = !torch
+                    cameras.setTorchMode(id, torch)
+                }
+                return
+            }
+            // Android does not let normal apps flip these switches, so we open the right panel
+            open(when (what) {
+                "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+                "cast" -> Intent(Settings.ACTION_CAST_SETTINGS)
+                "wifi" -> Intent(Settings.ACTION_WIFI_SETTINGS)
+                "data" -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+                "bt" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+                "dnd" -> Intent("android.settings.ZEN_MODE_SETTINGS")
+                "home" -> Intent(Settings.ACTION_HOME_SETTINGS)
+                "clock" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                "calc" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+                "camera" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                else -> Intent(Settings.ACTION_SETTINGS)
+            })
         }
     }
 }
