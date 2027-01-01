@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.liquidos"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.liquidos"
         minSdk = 30
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.5-liquidos-feature-complete"
+        versionName = "0.5.1-liquidos-build-fix"
     }
 
     // Same key on every build, so a new APK installs cleanly over the old one

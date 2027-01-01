@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -812,6 +813,7 @@ private fun LiquidNotificationOverlay(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun AppIconTile(
     app: LauncherApp,
     theme: GlassTheme,
