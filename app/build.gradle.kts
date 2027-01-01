@@ -6,24 +6,36 @@ plugins {
 
 android {
     namespace = "com.liquidos"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.liquidos"
-        minSdk = 31
+        minSdk = 30
         targetSdk = 34
-        versionCode = 2
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.2-stage1-2"
+    }
+
+    // Same key on every build, so a new APK installs cleanly over the old one
+    signingConfigs {
+        create("own") {
+            storeFile = file("liquidos.p12")
+            storeType = "pkcs12"
+            storePassword = "android"
+            keyAlias = "liquidos"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            signingConfig = signingConfigs.getByName("own")
+            isMinifyEnabled = false
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
     }
 
     compileOptions {

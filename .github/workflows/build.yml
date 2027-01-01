@@ -22,9 +22,7 @@ jobs:
             exit 1
           fi
           gradle -p "$ROOT" assembleRelease
-          APK=$(find "$ROOT/app/build/outputs/apk/release" -name "*.apk" | head -n 1)
-          test -n "$APK"
-          cp "$APK" LiquidOS.apk
+          cp "$ROOT/app/build/outputs/apk/release/app-release.apk" LiquidOS.apk
       - name: Upload Release
         run: gh release create "build-${{ github.run_number }}" LiquidOS.apk --title "LiquidOS build ${{ github.run_number }}" --notes "Download LiquidOS.apk" --target "${{ github.sha }}"
         env:
