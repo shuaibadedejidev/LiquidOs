@@ -11,8 +11,21 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - run: gradle assembleRelease
-      - run: cp app/build/outputs/apk/release/app-release.apk LiquidOS.apk
-      - run: gh release create "build-${{ github.run_number }}" LiquidOS.apk --title "LiquidOS build ${{ github.run_number }}" --notes "Download LiquidOS.apk" --target "${{ github.sha }}"
+      - name: Build APK
+        run: |
+          if [ -f "settings.gradle.kts" ]; then
+            ROOT="."
+          elif [ -f "LiquidOS/settings.gradle.kts" ]; then
+            ROOT="LiquidOS"
+          else
+            echo "Cannot find LiquidOS project root"
+            exit 1
+          fi
+          gradle -p "$ROOT" assembleRelease
+          APK=$(find "$ROOT/app/build/outputs/apk/release" -name "*.apk" | head -n 1)
+          test -n "$APK"
+          cp "$APK" LiquidOS.apk
+      - name: Upload Release
+        run: gh release create "build-${{ github.run_number }}" LiquidOS.apk --title "LiquidOS build ${{ github.run_number }}" --notes "Download LiquidOS.apk" --target "${{ github.sha }}"
         env:
           GH_TOKEN: ${{ github.token }}
