@@ -1,158 +1,627 @@
 package com.liquidos
 
-import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.graphics.*
-import android.graphics.drawable.AdaptiveIconDrawable
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
-import android.media.AudioManager
-import android.net.Uri
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.os.BatteryManager
 import android.os.Bundle
-import android.provider.AlarmClock
-import android.provider.MediaStore
-import android.provider.Settings
-import android.view.KeyEvent
-import android.webkit.*
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 
-class MainActivity : Activity() {
-    private lateinit var web: WebView
-    private var picking: ValueCallback<Array<Uri>>? = null
+data class LauncherApp(
+    val label: String,
+    val packageName: String,
+    val icon: Bitmap
+)
 
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        web = WebView(this)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.textZoom = 100
-        web.addJavascriptInterface(Bridge(), "Android")
-        // The page and the icons are served from inside the app. Nothing uses the internet.
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val url = request.url
-                if (url.host != "app.local") return null
-                return runCatching {
-                    if (url.path!!.startsWith("/icon/")) WebResourceResponse("image/png", null, icon(url.lastPathSegment!!))
-                    else WebResourceResponse("text/html", "utf-8", assets.open("index.html"))
-                }.getOrNull()
-            }
+        setContent {
+            LiquidLauncherRoot()
         }
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
-                picking = cb
-                startActivityForResult(p.createIntent(), 1)
-                return true
-            }
+    }
+}
+
+@Composable
+private fun LiquidLauncherRoot() {
+    val context = LocalContext.current
+    var apps by remember { mutableStateOf<List<LauncherApp>>(emptyList()) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var lightGlass by remember { mutableStateOf(false) }
+    var glassTestMode by remember { mutableStateOf(false) }
+    var wallpaperIndex by remember { mutableIntStateOf(0) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val theme = if (lightGlass) LiquidFrostLightGlass else LiquidDarkGlass
+    val batteryPct = remember { readBatteryPercent(context) }
+    val today = remember { LocalDate.now() }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            loadInstalledApps(context.packageManager)
         }
-        setContentView(web)
-        web.loadUrl("https://app.local/index.html")
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        picking?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
-        picking = null
+    val filteredApps = remember(apps, query) {
+        if (query.isBlank()) apps
+        else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     }
 
-    private fun js(code: String) = web.evaluateJavascript(code, null)
-    override fun onResume() { super.onResume(); web.onResume(); js("window.refresh && refresh()") }
-    override fun onPause() { web.onPause(); super.onPause() }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); js("go('home')") }
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { js("go('home')") }
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidRibbonWallpaper(
+            presetIndex = wallpaperIndex,
+            modifier = Modifier.fillMaxSize()
+        )
 
-    // App icon as PNG, filling the whole square so the page can round it like an iPhone icon
-    private val icons = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-    private fun icon(pkg: String) = ByteArrayInputStream(icons.getOrPut(pkg) { draw(pkg) })
-
-    private fun draw(pkg: String): ByteArray {
-        val d = packageManager.getApplicationIcon(pkg)
-        val bmp = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        if (d is AdaptiveIconDrawable) {
-            listOfNotNull(d.background, d.foreground).forEach { it.setBounds(-36, -36, 180, 180); it.draw(canvas) }
+        if (glassTestMode) {
+            GlassBenchmarkView(
+                theme = theme,
+                batteryPct = batteryPct,
+                onToggleTheme = { lightGlass = !lightGlass },
+                onNextWallpaper = { wallpaperIndex = (wallpaperIndex + 1) % 3 },
+                onExitTest = { glassTestMode = false }
+            )
         } else {
-            d.setBounds(12, 12, 132, 132); d.draw(canvas)
-        }
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-        return out.toByteArray()
-    }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                TopBar(
+                    theme = theme,
+                    statusMessage = statusMessage,
+                    onCycleWallpaper = { wallpaperIndex = (wallpaperIndex + 1) % 3 },
+                    onToggleTheme = { lightGlass = !lightGlass },
+                    onOpenGlassTest = { glassTestMode = true }
+                )
 
-    private val audio get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var torch = false
+                Spacer(modifier = Modifier.height(14.dp))
 
-    private fun launcherIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    private fun open(i: Intent) { runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LiquidGlassSurface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(136.dp),
+                        cornerRadius = 28.dp,
+                        theme = theme,
+                        enableBlur = false
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = today.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                color = theme.subtleColor,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = today.dayOfMonth.toString(),
+                                color = theme.textColor,
+                                fontSize = 54.sp,
+                                fontWeight = FontWeight.Light
+                            )
+                        }
+                    }
 
-    // Functions the web page can call
-    inner class Bridge {
-        @JavascriptInterface fun apps(): String {
-            val list = packageManager.queryIntentActivities(launcherIntent(), 0)
-                .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
-                .filter { it.first != packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
-            return JSONArray(list.map { JSONObject().put("p", it.first).put("n", it.second) }).toString()
-        }
-
-        @JavascriptInterface fun dock(): String {
-            val wanted = listOf(Intent(Intent.ACTION_DIAL), Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-            return JSONArray(wanted.mapNotNull { packageManager.resolveActivity(it, 0)?.activityInfo?.packageName }.distinct()).toString()
-        }
-
-        @JavascriptInterface fun launch(pkg: String) { packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } }
-
-        @JavascriptInterface fun battery(): Int =
-            (getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-
-        @JavascriptInterface fun getVolume(): Int =
-            audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-
-        @JavascriptInterface fun volume(percent: Int) {
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, percent * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 100, 0) }
-        }
-
-        @JavascriptInterface fun playing(): Boolean = audio.isMusicActive
-
-        @JavascriptInterface fun media(what: String) {
-            val key = when (what) { "next" -> KeyEvent.KEYCODE_MEDIA_NEXT; "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE }
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
-        }
-
-        @JavascriptInterface fun act(what: String) {
-            if (what == "torch") {
-                runCatching {
-                    val cameras = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                    val id = cameras.cameraIdList.first { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-                    torch = !torch
-                    cameras.setTorchMode(id, torch)
+                    LiquidGlassSurface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(136.dp),
+                        cornerRadius = 28.dp,
+                        theme = theme,
+                        enableBlur = false
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Battery",
+                                color = theme.subtleColor,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "$batteryPct%",
+                                color = theme.textColor,
+                                fontSize = 44.sp,
+                                fontWeight = FontWeight.Light
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0x33FFFFFF))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(batteryPct.coerceIn(0, 100) / 100f)
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFF4ADE80))
+                                )
+                            }
+                        }
+                    }
                 }
-                return
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(filteredApps, key = { it.packageName }) { app ->
+                        AppIconTile(
+                            app = app,
+                            theme = theme,
+                            onClick = {
+                                statusMessage = launchApp(context, app)
+                            }
+                        )
+                    }
+                }
+
+                SearchPill(
+                    theme = theme,
+                    onClick = { searchOpen = true }
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                DockRow(
+                    apps = apps,
+                    theme = theme,
+                    onLaunch = { app -> statusMessage = launchApp(context, app) }
+                )
             }
-            // Android does not let normal apps flip these switches, so we open the right panel
-            open(when (what) {
-                "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-                "cast" -> Intent(Settings.ACTION_CAST_SETTINGS)
-                "wifi" -> Intent(Settings.ACTION_WIFI_SETTINGS)
-                "data" -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
-                "bt" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
-                "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
-                "dnd" -> Intent("android.settings.ZEN_MODE_SETTINGS")
-                "home" -> Intent(Settings.ACTION_HOME_SETTINGS)
-                "clock" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
-                "calc" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
-                "camera" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-                else -> Intent(Settings.ACTION_SETTINGS)
-            })
+
+            if (searchOpen) {
+                AppSearchOverlay(
+                    query = query,
+                    onQueryChange = { query = it },
+                    apps = filteredApps,
+                    theme = theme,
+                    onClose = {
+                        searchOpen = false
+                        query = ""
+                    },
+                    onLaunch = { app ->
+                        searchOpen = false
+                        query = ""
+                        statusMessage = launchApp(context, app)
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun TopBar(
+    theme: GlassTheme,
+    statusMessage: String?,
+    onCycleWallpaper: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenGlassTest: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = statusMessage ?: "LiquidOS",
+            color = theme.textColor,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onCycleWallpaper) {
+                Text("Wall", color = theme.textColor, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+            LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onToggleTheme) {
+                Text("Glass", color = theme.textColor, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+            LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onOpenGlassTest) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "Glass test",
+                    tint = theme.textColor,
+                    modifier = Modifier.padding(8.dp).size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconTile(
+    app: LauncherApp,
+    theme: GlassTheme,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0x28FFFFFF)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = app.icon.asImageBitmap(),
+                contentDescription = app.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(13.dp))
+            )
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = app.label,
+            color = theme.textColor,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SearchPill(theme: GlassTheme, onClick: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LiquidGlassSurface(
+            cornerRadius = 20.dp,
+            theme = theme,
+            enableBlur = false,
+            onClick = onClick
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = theme.textColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text("Search", color = theme.textColor, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockRow(
+    apps: List<LauncherApp>,
+    theme: GlassTheme,
+    onLaunch: (LauncherApp) -> Unit
+) {
+    val dockApps = remember(apps) { apps.take(4) }
+    LiquidGlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(86.dp),
+        cornerRadius = 30.dp,
+        theme = theme,
+        enableBlur = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            dockApps.forEach { app ->
+                Image(
+                    bitmap = app.icon.asImageBitmap(),
+                    contentDescription = app.label,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .clickable { onLaunch(app) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSearchOverlay(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    apps: List<LauncherApp>,
+    theme: GlassTheme,
+    onClose: () -> Unit,
+    onLaunch: (LauncherApp) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xB8090C14))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text("Search installed apps") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0x88FFFFFF),
+                        unfocusedBorderColor = Color(0x44FFFFFF)
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(apps, key = { it.packageName }) { app ->
+                    LiquidGlassSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        theme = theme,
+                        enableBlur = false,
+                        onClick = { onLaunch(app) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                bitmap = app.icon.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(app.label, color = theme.textColor, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassBenchmarkView(
+    theme: GlassTheme,
+    batteryPct: Int,
+    onToggleTheme: () -> Unit,
+    onNextWallpaper: () -> Unit,
+    onExitTest: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        LiquidGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(270.dp),
+            cornerRadius = 36.dp,
+            theme = theme,
+            enableBlur = true
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Stage 1 Glass Test", color = theme.textColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Single blurred glass card over ribbon wallpaper. Battery: $batteryPct%.",
+                        color = theme.subtleColor,
+                        fontSize = 14.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onToggleTheme) {
+                        Text("Theme", color = theme.textColor, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
+                    LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onNextWallpaper) {
+                        Text("Ribbon", color = theme.textColor, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
+                    LiquidGlassSurface(cornerRadius = 16.dp, theme = theme, enableBlur = false, onClick = onExitTest) {
+                        Text("Home", color = theme.textColor, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiquidRibbonWallpaper(presetIndex: Int, modifier: Modifier = Modifier) {
+    val palettes = listOf(
+        listOf(Color(0xFF1746D1), Color(0xFFFF5FA2), Color(0xFFFFC15E), Color(0xFF07061A)),
+        listOf(Color(0xFF06243D), Color(0xFF27E0C0), Color(0xFF5B7CFF), Color(0xFF050A18)),
+        listOf(Color(0xFF3B0A45), Color(0xFFFF7A45), Color(0xFFC44DFF), Color(0xFF0D0514))
+    )
+    val p = palettes[presetIndex % palettes.size]
+
+    Canvas(modifier = modifier) {
+        drawRect(
+            brush = Brush.verticalGradient(listOf(p[0], p[3]))
+        )
+        val ribbons = listOf(
+            Triple(0.24f, p[1], p[2]),
+            Triple(0.46f, p[2], p[0]),
+            Triple(0.68f, p[1], p[3])
+        )
+        ribbons.forEach { (yFrac, c1, c2) ->
+            val path = Path().apply {
+                val y = size.height * yFrac
+                moveTo(-40f, y)
+                cubicTo(
+                    size.width * 0.28f, y - 140f,
+                    size.width * 0.65f, y + 180f,
+                    size.width + 40f, y + 40f
+                )
+            }
+            drawPath(
+                path = path,
+                brush = Brush.linearGradient(listOf(c1.copy(alpha = 0.72f), c2.copy(alpha = 0.55f))),
+                style = Stroke(width = 130f, cap = StrokeCap.Round)
+            )
+            drawPath(
+                path = path,
+                color = Color.White.copy(alpha = 0.26f),
+                style = Stroke(width = 3f, cap = StrokeCap.Round)
+            )
+        }
+        drawCircle(
+            color = Color.White.copy(alpha = 0.08f),
+            radius = size.minDimension * 0.35f,
+            center = Offset(size.width * 0.8f, size.height * 0.18f)
+        )
+    }
+}
+
+private fun loadInstalledApps(pm: PackageManager): List<LauncherApp> {
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val resolved = pm.queryIntentActivities(intent, 0)
+    return resolved
+        .mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString().orEmpty()
+            val icon = drawableToBitmap(info.loadIcon(pm), 128)
+            LauncherApp(label = label, packageName = pkg, icon = icon)
+        }
+        .distinctBy { it.packageName }
+        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    return bmp
+}
+
+private fun launchApp(context: android.content.Context, app: LauncherApp): String {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(app.packageName)
+        ?: return "Cannot open ${app.label}"
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching {
+        context.startActivity(launchIntent)
+        "Opened ${app.label}"
+    }.getOrElse {
+        "Blocked by Android 14"
+    }
+}
+
+private fun readBatteryPercent(context: android.content.Context): Int {
+    val bm = context.getSystemService(BatteryManager::class.java)
+    val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 82
+    return if (level in 0..100) level else 82
 }
